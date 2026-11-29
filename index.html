@@ -130,7 +130,8 @@ table.tbl{width:100%;border-collapse:collapse;font-size:14px}
 .pub-nav{display:flex;gap:4px;margin-left:auto}
 .pub-nav button{background:none;border:0;padding:10px 12px;font-weight:500;cursor:pointer;color:var(--ink);border-radius:8px;min-height:44px}
 .pub-nav button:hover{background:var(--bg)}
-@media(max-width:900px){.pub-nav{display:none}.pub-head .btn{margin-left:auto}}
+@media(max-width:1080px){.pub-nav{display:none}.pub-head .btn{margin-left:auto}}
+.pub-nav button,.pub-nav a{white-space:nowrap}
 .hero{background:var(--green);color:#fff;position:relative;overflow:hidden}
 .hero-scene{position:absolute;inset:auto 0 0 0;height:260px;pointer-events:none}
 .hero-scene svg{width:100%;height:100%;display:block}
@@ -180,7 +181,7 @@ table.tbl{width:100%;border-collapse:collapse;font-size:14px}
 .pub-nav a:hover{background:var(--bg)}
 .pub-nav .on,.pub-nav-m .on{color:var(--green);box-shadow:inset 0 -3px 0 var(--gold)}
 .pub-nav-m{display:none}
-@media(max-width:900px){.pub-nav-m{display:flex;overflow-x:auto;gap:2px;padding:0 8px;border-top:1px solid var(--line);scrollbar-width:none}.pub-nav-m::-webkit-scrollbar{display:none}}
+@media(max-width:1080px){.pub-nav-m{display:flex;overflow-x:auto;gap:2px;padding:0 8px;border-top:1px solid var(--line);scrollbar-width:none}.pub-nav-m::-webkit-scrollbar{display:none}}
 .also{background:#fff;border-bottom:1px solid var(--line);padding:14px 0;font-size:15px}.also span{color:var(--muted)}.also a{font-weight:600}
 .more{display:flex;gap:16px;align-items:flex-start;text-decoration:none;color:inherit;transition:border-color .2s,transform .2s}
 .more:hover{border-color:var(--green);transform:translateY(-2px)}
@@ -385,7 +386,8 @@ const MODE_LABEL = { MIXED:'Mixed (advance to GoEasy, balance to driver)', OWNER
 const MODE_SHORT = { MIXED:'Mixed', OWNER_COLLECTS_ALL:'Owner collects all', GOEASY_COLLECTS_ALL:'GoEasy collects all' };
 const SOURCE_LABEL = { WEBSITE:'Website', PHONE:'Phone', WHATSAPP:'WhatsApp', WALK_IN:'Walk-in' };
 const DOC_LABEL = { NIC:'NIC copy', DRIVING_LICENCE:'Driving licence', VEHICLE_REGISTRATION:'Vehicle registration (CR)', INSURANCE:'Insurance certificate', REVENUE_LICENCE:'Revenue licence', OTHER:'Other' };
-const KIND_LABEL = { AIRPORT:'Airport pickup & drop', PRIVATE:'Private vehicle hire', SHARED_AIRPORT:'Shared airport seat', BUS:'Bus seat' };
+const KIND_LABEL = { AIRPORT:'Airport pickup & drop', PRIVATE:'Private vehicle hire', SHARED_AIRPORT:'Shared airport seat', BUS:'Bus seat', VAN:'Van seat' };
+const SEAT_CO = { BUS: 'bus', VAN: 'van' }; // seat requests booked with a bus or van company (CLAUDE.md 9.10)
 
 /* ---------- small utils ---------- */
 const $ = (s, r = document) => r.querySelector(s);
@@ -461,7 +463,7 @@ const KEY = 'goeasy-prototype-v1', SKEY = 'goeasy-prototype-session';
 let S;
 function load() {
   try { S = JSON.parse(localStorage.getItem(KEY)); } catch (e) { S = null; }
-  if (!S || S.v !== 3) { S = seed(); save(); }
+  if (!S || S.v !== 4) { S = seed(); save(); }
   S.messages ||= []; S.outbox ||= []; S.custPayments ||= []; S.adjustments ||= [];
 }
 function save() {
@@ -577,7 +579,8 @@ function syncTrip(t) { // a shared trip's money = its seat bookings (CLAUDE.md 9
   t.pickupAt = t.date + 'T' + t.time;
   return t;
 }
-const SEAT_KINDS = ['SHARED_AIRPORT', 'BUS']; // seat bookings: shared airport seats and bus seats
+const SEAT_KINDS = ['SHARED_AIRPORT', 'BUS', 'VAN']; // seat bookings: shared airport seats, bus seats, van seats
+const isCoSeat = x => x?.kind === 'BUS' || x?.kind === 'VAN';
 const isSeatBk = x => SEAT_KINDS.includes(x?.kind);
 function seatTime(x) { // departure time of a seat booking, or '' when not set yet
   if (x.kind === 'SHARED_AIRPORT') return x.tripId ? tripById(x.tripId)?.time || '' : '';
@@ -622,7 +625,7 @@ function eticketText(x) {
   const seat = isSeatBk(x), r = R_();
   const quote = seat ? !(x.total > 0) : x.priceType === 'QUOTE';
   let vehicleLine;
-  if (seat) vehicleLine = x.seats.length ? `Seat number: ${x.seats.join(', ')}` : `Seats: ${x.seatsWanted} (seat numbers to be confirmed)`;
+  if (seat) vehicleLine = (x.shareCls ? `Vehicle: shared ${CLASSES[x.shareCls].label}\n` : '') + (x.seats.length ? `Seat number: ${x.seats.join(', ')}` : `Seats: ${x.seatsWanted} (seat numbers to be confirmed)`);
   else { const v = x.assignment && vehicleById(x.assignment.vehicleId); vehicleLine = `Vehicle: ${CLASSES[x.cls].label}${v ? ` (${v.regNo}${v.colour ? ', ' + v.colour : ''})` : ''}`; }
   const date = dateOf(x), time = seat ? seatTime(x) : x.pickupAt.slice(11, 16);
   const a = !seat && x.assignment, arriving = x.dir === 'ARRIVING';
@@ -761,7 +764,8 @@ function seed() {
   const locations = names.map((n, i) => ({ id: i === 0 ? 'loc-bia' : slug(n), name: n, isAirport: i === 0, isBusStop: seatTowns.includes(n), busOrder: seatTowns.indexOf(n), sortOrder: i, active: true, bookable: n !== 'Wellawatta' }));
   const L = n => locations.find(l => l.name === n).id;
   // car / van / kdh / shared seat per person / usual travel minutes (all SAMPLE values)
-  const pr = (a, b, car, van, kdh, seat, mins) => ({ id: uid(), fromId: L(a), toId: L(b), car, van, kdh, seat, travelMinutes: mins, active: true });
+  const pr = (a, b, car, van, kdh, seat, mins) => ({ id: uid(), fromId: L(a), toId: L(b), car, van, kdh, // seat prices per shared class (SAMPLE): car ≈ a third of the car price, van = seat, KDH = seat − 500
+    seatCAR: seat ? Math.ceil(car / 3 / 500) * 500 : null, seatVAN: seat, seatKDH: seat ? seat - 500 : null, travelMinutes: mins, active: true });
   const B = 'BIA Airport (Katunayake)';
   const prices = [pr(B,'Akkaraipattu',24000,30000,35000,6500,390), pr(B,'Addalaichenai',24000,30000,35000,6500,380), pr(B,'Oluvil',24500,30500,35500,6500,390), pr(B,'Nintavur',23500,29500,34500,6500,375),
     pr(B,'Sainthamaruthu',23500,29500,34500,6000,370), pr(B,'Kalmunai',23000,29000,34000,6000,365), pr(B,'Maruthamunai',23000,29000,34000,6000,360), pr(B,'Batticaloa',22000,28000,33000,6000,345),
@@ -850,13 +854,13 @@ function seed() {
     capacity: 9, meetingPoint: 'Arrival lobby, exit 2. Driver holds a GoEasy sign.', status: 'OPEN', assignment: null, createdAt: now, demo: true };
   sharedTrips.push(trip1);
   const mkA = (c, o) => { counters.seat++; const n = o.seatsWanted, price = o.pricePerSeat ?? 6500, total = n * price;
-    seatBookings.push({ id: uid(), code: 'SEAT-' + counters.seat, token: randToken(), kind: 'SHARED_AIRPORT', dir: 'ARRIVING', tripId: null, scheduleId: null, date: D(2), customerId: c.id, contactName: c.name, contactPhone: c.phone, contactWhatsapp: c.phone,
+    seatBookings.push({ id: uid(), code: 'SEAT-' + counters.seat, token: randToken(), kind: 'SHARED_AIRPORT', shareCls: 'VAN', dir: 'ARRIVING', tripId: null, scheduleId: null, date: D(2), customerId: c.id, contactName: c.name, contactPhone: c.phone, contactWhatsapp: c.phone,
       pickupTown: 'BIA Airport', seats: [], pricePerSeat: price, total, advance: roundTo100(total * .25), advanceMethod: 'BANK_TRANSFER', advancePaidAt: null, status: 'NEW', source: 'WEBSITE', notes: '', bigBags: n, smallBags: n, createdAt: now, demo: true, ...o }); };
   mkA(c6, { dropTown: 'Akkaraipattu', seatsWanted: 2, flightNo: 'KU 361', flightTime: '08:40', tripId: 'trip-1', seats: [1, 2], status: 'CONFIRMED', advancePaidAt: now });
   mkA(c2, { dropTown: 'Kalmunai', seatsWanted: 1, flightNo: 'EK 650', flightTime: '09:05', tripId: 'trip-1', seats: [3], status: 'CONFIRMED', pricePerSeat: 6000 });
   mkA(c4, { dropTown: 'Nintavur', seatsWanted: 3, flightNo: 'SV 786', flightTime: '09:20', bigBags: 5 });
   mkA(c1, { dropTown: 'Akkaraipattu', seatsWanted: 1, flightNo: 'QR 662', flightTime: '13:15', date: D(2) });
-  mkA(c7, { dropTown: 'Batticaloa', seatsWanted: 2, flightNo: 'G9 503', flightTime: '04:10', date: D(3), pricePerSeat: 6000 });
+  mkA(c7, { dropTown: 'Batticaloa', seatsWanted: 2, flightNo: 'G9 503', flightTime: '04:10', date: D(3), pricePerSeat: 5500, shareCls: 'KDH' });
   counters.seat++;
   seatBookings.push({ id: uid(), code: 'SEAT-' + counters.seat, token: randToken(), kind: 'BUS', tripId: null, scheduleId: null, date: D(4), customerId: c3.id, contactName: c3.name, contactPhone: c3.phone, contactWhatsapp: c3.phone,
     pickupTown: 'Colombo', dropTown: 'Kalmunai', seatsWanted: 2, seats: [], pricePerSeat: 0, total: 0, advance: 0, advanceMethod: 'NONE', advancePaidAt: null, status: 'NEW', source: 'WEBSITE', notes: '', prefTime: 'NIGHT', bigBags: 1, smallBags: 2,
@@ -865,6 +869,10 @@ function seed() {
   seatBookings.push({ id: uid(), code: 'SEAT-' + counters.seat, token: randToken(), kind: 'BUS', tripId: null, scheduleId: null, date: D(1), customerId: c7.id, contactName: c7.name, contactPhone: c7.phone, contactWhatsapp: c7.phone,
     pickupTown: 'Akkaraipattu', dropTown: 'Colombo', seatsWanted: 1, seats: [14], pricePerSeat: 2500, total: 2500, advance: 600, advanceMethod: 'BANK_TRANSFER', advancePaidAt: now, status: 'CONFIRMED', source: 'PHONE', notes: '', prefTime: 'NIGHT', bigBags: 1, smallBags: 1,
     bus: { operator: 'Super Line Travels', number: 'NB-4521', time: '21:00' }, createdAt: now, demo: true });
+  counters.seat++;
+  seatBookings.push({ id: uid(), code: 'SEAT-' + counters.seat, token: randToken(), kind: 'VAN', tripId: null, scheduleId: null, date: D(5), customerId: c5.id, contactName: c5.name, contactPhone: c5.phone, contactWhatsapp: c5.phone,
+    pickupTown: 'Colombo', dropTown: 'Nintavur', seatsWanted: 3, seats: [], pricePerSeat: 0, total: 0, advance: 0, advanceMethod: 'NONE', advancePaidAt: null, status: 'NEW', source: 'WEBSITE', notes: '', prefTime: 'DAY', bigBags: 3, smallBags: 2,
+    bus: null, createdAt: now, demo: true });
 
   // rentals (self-drive) and air ticket requests
   const rentalVehicles = [
@@ -891,7 +899,7 @@ function seed() {
   pay({ ownerId: 'o-rizwan', direction: 'OWNER_TO_GOEASY', amount: 1500, method: 'CASH', reference: '', paidOn: D(-1), status: 'PENDING_VERIFICATION', note: 'Paid at the office' });
 
   return {
-    v: 3,
+    v: 4,
     settings: {
       company: { name: 'AMS TOURS LANKA (PVT) LTD', brand: 'GoEasy Travels', reg: 'PV 00283916', phone: '076 477 5761', whatsapp: '075 283 5761', email: 'info@goeasy.lk', website: 'www.goeasy.lk', address: 'Akkaraipattu, Sri Lanka', tagline: 'Your Trusted Travel Partner.' },
       advancePercent: 25, clashWindow: 120, samplePrices: true,
@@ -972,7 +980,8 @@ function freshWidget() {
     adults: 2, children: 0, childSeats: 0, bigBags: 2, smallBags: 2, special: '', mode: null, cls: null,
     name: '', phone: '', hasWa: true, wa: '', country: 'Sri Lanka', email: '', notes: '', forOther: false, tName: '', tPhone: '', optIn: false, err: '',
     errField: '',
-    bus: { from: 'Colombo', to: 'Akkaraipattu', date: d1, seats: 2, time: 'ANY' },
+    bus: { type: 'BUS', from: 'Colombo', to: 'Akkaraipattu', date: d1, seats: 2, time: 'ANY' },
+    shareCls: null,
     rent: { type: 'CAR', vehicleId: null, start: addDays(today(), 2), end: addDays(today(), 5), place: 'BIA Airport (delivery)', licence: 'SL' },
     air: { returnTrip: false, from: 'Colombo (CMB)', to: '', depart: addDays(today(), 14), ret: addDays(today(), 44), adults: 1, children: 0, infants: 0, cabin: 'ECONOMY', airline: '' } };
 }
@@ -1005,7 +1014,7 @@ function pubShell(inner) {
 }
 function pubNavLinks() { // the three main services; rentals and air tickets live under "More services"
   const a = R.path[0] || '', on = t => !a && W.tab === t ? 'on' : '';
-  return `<button class="${on('AIRPORT')}" data-act="wTab" data-tab="AIRPORT" data-scroll="1">Airport transfers</button><button class="${on('PRIVATE')}" data-act="wTab" data-tab="PRIVATE" data-scroll="1">Private trips</button><button class="${on('BUS')}" data-act="wTab" data-tab="BUS" data-scroll="1">Bus seats</button>
+  return `<button class="${on('AIRPORT')}" data-act="wTab" data-tab="AIRPORT" data-scroll="1">Airport transfers</button><button class="${on('PRIVATE')}" data-act="wTab" data-tab="PRIVATE" data-scroll="1">Private trips</button><button class="${on('BUS')}" data-act="wTab" data-tab="BUS" data-scroll="1">Bus & van seats</button>
     <a href="#/services" class="${['services', 'rentals', 'air-tickets'].includes(a) ? 'on' : ''}">More services</a><button data-act="scrollTo" data-id="partner">Partner with us</button>`;
 }
 ACT.scrollTo = el => {
@@ -1036,7 +1045,7 @@ function moreServicesPage() {
   const main = (tab, t, d) => `<button class="card more" data-act="wTab" data-tab="${tab}" data-scroll="1" style="text-align:left;font:inherit;width:100%"><div><h3>${t}</h3><p class="muted" style="margin:0">${d}</p></div></button>`;
   return `<div class="wrap section"><h1>Our services</h1>
     <h2 style="margin-top:20px;font-size:20px">Book a ride</h2><div class="grid g3" style="margin-top:12px">
-      ${main('AIRPORT', 'Airport transfers', 'To or from BIA. Private vehicle or a shared seat.')}${main('PRIVATE', 'Private trips', 'A car or van with driver, any town to any town.')}${main('BUS', 'Bus seats', 'Colombo – Akkaraipattu and the towns in between.')}</div>
+      ${main('AIRPORT', 'Airport transfers', 'To or from BIA. Private vehicle or a shared seat.')}${main('PRIVATE', 'Private trips', 'A car or van with driver, any town to any town.')}${main('BUS', 'Bus & van seats', 'Colombo – Akkaraipattu and the towns in between.')}</div>
     <h2 style="margin-top:28px;font-size:20px">More services</h2><p class="muted">Send a request. We call you to arrange it. No payment on this website.</p><div class="grid g2" style="margin-top:12px">
       ${more('#/rentals', IC.car, 'Self-drive rentals', 'Cars and motorbikes by the day, without a driver.', 'Rent a car or bike')}
       ${more('#/air-tickets', IC.plane, 'Air tickets', 'Tell us where and when you fly. We find fares through our licensed partner.', 'Ask for air tickets')}</div>
@@ -1058,7 +1067,7 @@ function servicePage(tab) { // rentals and air tickets live on their own pages, 
 const activeLocs = () => S.locations.filter(l => l.active && l.bookable !== false).sort((a, b) => a.sortOrder - b.sortOrder);
 const busStops = () => S.locations.filter(l => l.active && l.isBusStop).sort((a, b) => (a.busOrder ?? 99) - (b.busOrder ?? 99) || a.sortOrder - b.sortOrder).map(l => l.name); // route order
 const BUS_TIME = { ANY: 'Any time', MORNING: 'Morning', DAY: 'Day', NIGHT: 'Night' };
-const seatPriceFor = (fromId, toId) => findRoute(fromId, toId)?.seat || null;
+const seatPriceFor = (fromId, toId, cls) => { const r = findRoute(fromId, toId), v = r && r['seat' + cls]; return Number.isInteger(v) && v > 0 ? v : null; }; // shared seat price per person, per shared vehicle class
 const paxW = () => (+W.adults || 0) + (+W.children || 0);
 function wTrip() {
   if (W.tab === 'AIRPORT') return W.dir === 'ARRIVING' ? { fromId: 'loc-bia', toId: W.town } : { fromId: W.town, toId: 'loc-bia' };
@@ -1069,8 +1078,8 @@ function wWhen() { // the pickup date-time this booking will use
   if (W.dir === 'ARRIVING') return W.date + 'T' + W.flightTime;
   return W.pickup || suggestPickup(W.date + 'T' + W.flightTime, W.town);
 }
-const STEP_NAMES = { AIRPORT: ['Your flight', 'Shared or private', 'Your details'], PRIVATE: ['Your trip', 'Choose a vehicle', 'Your details'], BUS: ['Your bus trip', 'Your details'], RENTAL: ['Vehicle and dates', 'Your details'], AIR: ['Your flight', 'Your details'] };
-const HERO_TABS = [['AIRPORT', 'Airport', 'To or from BIA'], ['PRIVATE', 'Private trip', 'Any town'], ['BUS', 'Bus seats', 'Colombo – Akkaraipattu']];
+const STEP_NAMES = { AIRPORT: ['Your flight', 'Shared or private', 'Your details'], PRIVATE: ['Your trip', 'Choose a vehicle', 'Your details'], BUS: ['Your seats', 'Your details'], RENTAL: ['Vehicle and dates', 'Your details'], AIR: ['Your flight', 'Your details'] };
+const HERO_TABS = [['AIRPORT', 'Airport', 'To or from BIA'], ['PRIVATE', 'Private trip', 'Any town'], ['BUS', 'Bus & van seats', 'Colombo – Akkaraipattu']];
 function widgetHtml(fixed) { // fixed = the rental / air ticket pages (no tabs)
   if (!fixed && !HERO_TABS.some(t => t[0] === W.tab)) { W.tab = 'AIRPORT'; W.step = 1; }
   const names = STEP_NAMES[W.tab], n = names.length, cur = Math.min(W.step, n);
@@ -1144,24 +1153,28 @@ function wChooseStep() {
       <span class="pr">${p ? `${rs(p)}<small>fixed price</small>` : `Quote<small>Get a quote</small>`}</span></button>`;
   }).join('');
   let shared = '';
-  if (air) {
-    const sp = seatPriceFor(t.fromId, t.toId), hasNo = !!W.flightNo.trim(), soon = !noticeOk(when, true), okShared = hasNo && !soon;
-    const art = `<span>${IC.seat.replace('width="24" height="24"', 'width="48" height="48"')}</span>`, price = `<span class="pr">${sp ? `${rs(sp)}<small>per person</small>` : `Price<small>confirmed by GoEasy</small>`}</span>`;
-    shared = okShared
-      ? `<button class="cls ${W.mode === 'SHARED' ? 'on' : ''}" data-act="wShared" aria-label="Shared seat, ${sp ? rs(sp) + ' per person' : 'price confirmed by GoEasy'}">${art}<span><b>Shared seat</b> <span class="pill p-CONFIRMED">Cheaper</span><br><span class="small muted">Share the vehicle with other travellers. We set one departure time around everyone's flights and tell you on WhatsApp.</span>
-        <br><span class="tiny muted">${SEAT_BAGS[0]} large + ${SEAT_BAGS[1]} small bag per seat</span></span>${price}</button>`
-      : `<div class="cls off" role="group" aria-label="Shared seat not available">${art}<span><b>Shared seat</b><br><span class="small">${!hasNo ? 'Add your flight number to see shared seats.' : `Not available: shared seats need ${R_().noticeShared} hours notice, and your trip is sooner.`}</span>
-        <br><button type="button" class="link small" data-act="wStep" data-step="1">${!hasNo ? 'Add flight number' : 'Choose a later date'}</button><span class="tiny muted"> or choose a private vehicle below.</span></span>${price}</div>`;
+  if (air) { // shared seat: the customer picks which kind of vehicle to share (CLAUDE.md 9.10)
+    const hasNo = !!W.flightNo.trim(), soon = !noticeOk(when, true), okShared = hasNo && !soon;
+    if (!okShared) shared = `<div class="cls off" role="group" aria-label="Shared seats not available"><span>${IC.seat.replace('width="24" height="24"', 'width="48" height="48"')}</span><span><b>Shared seats</b><br><span class="small">${!hasNo ? 'Add your flight number to see shared seats.' : `Not available: shared seats need ${R_().noticeShared} hours notice, and your trip is sooner.`}</span>
+        <br><button type="button" class="link small" data-act="wStep" data-step="1">${!hasNo ? 'Add flight number' : 'Choose a later date'}</button><span class="tiny muted"> or choose a private vehicle below.</span></span><span class="pr">–</span></div>`;
+    else shared = `<p class="small muted" style="margin:0">Share a vehicle with other travellers going your way. Pick the vehicle you want to share. We set one departure time around everyone's flights and tell you on WhatsApp.</p>` + Object.entries(CLASSES).map(([k, c]) => {
+      const sp = seatPriceFor(t.fromId, t.toId, k), dis = pax > c.max;
+      return `<button class="cls ${W.mode === 'SHARED' && W.shareCls === k ? 'on' : ''}" data-act="wShared" data-cls="${k}" ${dis ? 'disabled' : ''} aria-label="Seat in a shared ${c.label}, ${sp ? rs(sp) + ' per person' : 'price confirmed by GoEasy'}${dis ? ', too small for your group' : ''}">
+        <span>${vehicleArt(k)}</span><span><b>Seat in a shared ${c.label}</b><br><span class="small muted">${c.label === 'Car' ? 'Fewer people, fewer stops' : c.label === 'Van' ? 'The usual shared ride' : 'Most luggage space'} · up to ${c.max} travellers in total</span>
+        <br><span class="tiny muted">${SEAT_BAGS[0]} large + ${SEAT_BAGS[1]} small bag per seat${dis ? ' · too small for your group' : ''}</span></span>
+        <span class="pr">${sp ? `${rs(sp)}<small>per person</small>` : `Price<small>confirmed by GoEasy</small>`}</span></button>`;
+    }).join('');
   }
   return `<div class="stack">${wSummary()}
     ${urgent ? `<div class="warnbox small">Your trip is in less than ${R_().noticePrivate} hours. For urgent trips, please call or WhatsApp us on ${esc(S.settings.company.whatsapp)}. You can still send a quote request.</div>` : ''}
-    ${air ? `<h3 class="wh">Share and save</h3>${shared}<h3 class="wh">Or a private vehicle, just for you</h3>` : `<h3 class="wh">Choose a vehicle</h3>`}${cards}
+    ${air ? `<h3 class="wh">Share a vehicle and save</h3>${shared}<h3 class="wh">Or a private vehicle, just for you</h3>` : `<h3 class="wh">Choose a vehicle</h3>`}${cards}
     ${pax > 12 ? `<div class="warnbox">For more than 12 people, please call or WhatsApp us on ${esc(S.settings.company.whatsapp)}.</div>` : ''}</div>`;
 }
 function wBusStep() {
-  const stops = busStops(), b = W.bus;
+  const stops = busStops(), b = W.bus, van = b.type === 'VAN', what = van ? 'van' : 'bus';
   return `<div class="stack">
-    <p class="small muted" style="margin:0">Seats on buses between Colombo and Akkaraipattu, and the towns in between. Tell us where you get on and off. We book the seats with the bus company and send you the bus and seat numbers on WhatsApp.</p>
+    <div class="seg seg2" role="group" aria-label="Bus or van"><button type="button" class="${!van ? 'on' : ''}" data-act="wSeatType" data-v="BUS" aria-pressed="${!van}">Bus seat<small>Large bus</small></button><button type="button" class="${van ? 'on' : ''}" data-act="wSeatType" data-v="VAN" aria-pressed="${van}">Van seat<small>Smaller vehicle</small></button></div>
+    <p class="small muted" style="margin:0">Seats on ${van ? 'vans' : 'buses'} between Colombo and Akkaraipattu, and the towns in between. Tell us where you get on and off. We book the seats and send you the ${what} details and seat numbers on WhatsApp.</p>
     <div class="grid g2 keep2"><div><label class="f" for="b-from">Get on at</label><select class="input" id="b-from" name="from" data-live="bus">${stops.map(t => opt(t, t, b.from)).join('')}</select></div>
       <div><label class="f" for="b-to">Get off at</label><select class="input" id="b-to" name="to" data-live="bus">${stops.map(t => opt(t, t, b.to)).join('')}</select></div></div>
     <div class="grid g2 keep2"><div><label class="f" for="b-date">Travel date</label><input class="input" type="date" id="b-date" name="date" min="${today()}" value="${esc(b.date)}" data-live="bus"></div>
@@ -1171,6 +1184,7 @@ function wBusStep() {
     <p class="tiny muted" style="margin:0">Landing at BIA? Shared seats from the airport are on the <button type="button" class="link tiny" data-act="wTab" data-tab="AIRPORT">Airport</button> tab.</p>
     <button class="btn btn-gold btn-block" data-act="wBusNext">Continue</button></div>`;
 }
+ACT.wSeatType = el => { W.bus.type = el.dataset.v; rerender(); };
 function wRentStep() {
   const r = W.rent, list = S.rentalVehicles.filter(v => v.active && v.type === r.type), days = Math.max(daysBetween(r.start, r.end), 1), v = S.rentalVehicles.find(x => x.id === r.vehicleId);
   return `<div class="stack">
@@ -1198,11 +1212,11 @@ function wAirStep() {
     <button class="btn btn-gold btn-block" data-act="wAirNext">Continue</button></div>`;
 }
 function wPriced() { // what the details step is booking, and its price
-  if (W.tab === 'BUS') { const b = W.bus; return { kind: 'BUS', total: 0, request: true, line: `<b>Bus: ${esc(b.from)} to ${esc(b.to)}</b><br>${fmtDay(b.date)} · ${BUS_TIME[b.time].toLowerCase()} · ${b.seats} seat${b.seats > 1 ? 's' : ''}`, back: 1 }; }
+  if (W.tab === 'BUS') { const b = W.bus; return { kind: b.type, total: 0, request: true, line: `<b>${b.type === 'VAN' ? 'Van' : 'Bus'}: ${esc(b.from)} to ${esc(b.to)}</b><br>${fmtDay(b.date)} · ${BUS_TIME[b.time].toLowerCase()} · ${b.seats} seat${b.seats > 1 ? 's' : ''}`, back: 1 }; }
   if (W.tab === 'RENTAL') { const r = W.rent, v = S.rentalVehicles.find(x => x.id === r.vehicleId), days = Math.max(daysBetween(r.start, r.end), 1); return { kind: 'RENTAL', total: days * v.pricePerDay, request: true, line: `<b>${esc(v.model)}</b> (self-drive)<br>${fmtDay(r.start)} to ${fmtDay(r.end)} · ${esc(r.place)}`, back: 1 }; }
   if (W.tab === 'AIR') { const a = W.air; return { kind: 'AIR', total: 0, request: true, line: `<b>${esc(a.from)} to ${esc(a.to)}</b>${a.returnTrip ? ' and back' : ''}<br>${fmtDay(a.depart)}${a.returnTrip ? ' – ' + fmtDay(a.ret) : ''} · ${+a.adults + +a.children + +a.infants} traveller(s)`, back: 1 }; }
   const t = wTrip(), when = wWhen();
-  if (W.mode === 'SHARED') { const sp = seatPriceFor(t.fromId, t.toId) || 0; return { kind: 'SHARED_AIRPORT', total: sp * paxW(), quote: !sp, line: `<b>${esc(locName(t.fromId))} to ${esc(locName(t.toId))}</b><br>${fmtDay(W.date)} · Flight ${esc(W.flightNo.toUpperCase())} · ${paxW()} shared seat${paxW() > 1 ? 's' : ''}`, back: 2 }; }
+  if (W.mode === 'SHARED') { const sp = seatPriceFor(t.fromId, t.toId, W.shareCls) || 0; return { kind: 'SHARED_AIRPORT', total: sp * paxW(), quote: !sp, line: `<b>${esc(locName(t.fromId))} to ${esc(locName(t.toId))}</b><br>${fmtDay(W.date)} · Flight ${esc(W.flightNo.toUpperCase())} · ${paxW()} seat${paxW() > 1 ? 's' : ''} in a shared ${CLASSES[W.shareCls].label}`, back: 2 }; }
   const p = noticeOk(when, false) ? priceFor(t.fromId, t.toId, W.cls) : null;
   return { kind: W.tab, total: p || 0, quote: !p, line: `<b>${esc(locName(t.fromId))} to ${esc(locName(t.toId))}</b><br>${fmtDay(when)}, ${fmtTime(when.slice(11))} · ${paxW()} people · ${CLASSES[W.cls].label}`, back: 2 };
 }
@@ -1211,14 +1225,14 @@ function wDetailsStep() {
   let priceBox;
   if (P.kind === 'RENTAL') priceBox = `<div class="pricebox"><div class="l"><span>Estimate</span><span class="num">${rs(P.total)}</span></div><p class="small muted" style="margin:4px 0 0">Nothing to pay now. GoEasy will call you to confirm the price, deposit and documents.</p></div>`;
   else if (P.kind === 'AIR') priceBox = `<div class="pricebox"><b>We will send you fares.</b><p class="small muted" style="margin:4px 0 0">Nothing to pay now. You will see the status of your request on your request page.</p></div>`;
-  else if (P.kind === 'BUS') priceBox = `<div class="pricebox"><b>We will confirm the bus, seats and price.</b><p class="small muted" style="margin:4px 0 0">Nothing to pay now.</p></div>`;
+  else if (isCoSeat(P)) priceBox = `<div class="pricebox"><b>We will confirm the ${SEAT_CO[P.kind]}, seats and price.</b><p class="small muted" style="margin:4px 0 0">Nothing to pay now.</p></div>`;
   else if (P.quote) priceBox = `<div class="pricebox"><b>We will send you a price.</b><p class="small muted" style="margin:4px 0 0">There is no fixed price for this trip yet. We will reply on WhatsApp. Nothing to pay now.</p></div>`;
   else priceBox = `<div class="pricebox"><div class="l"><span>Total</span><span class="num">${rs(P.total)}</span></div><div class="l"><span>Advance (${S.settings.advancePercent}%) to confirm</span><span class="num">${rs(adv)}</span></div><div class="l"><span>Pay on the day</span><span class="num">${rs(P.total - adv)}</span></div>
        <p class="small muted" style="margin:6px 0 0"><b>Price includes:</b> ${esc(r.priceIncludes)}</p>
        <div style="margin-top:10px"><span class="f" style="display:block;font-weight:600;font-size:14px">How will you pay the advance?</span>
        ${PAYHERE_ENABLED ? `<label class="check"><input type="radio" name="pay" value="CARD"> <span>Pay now by card</span></label>` : ''}
        <label class="check"><input type="radio" name="pay" value="BANK_TRANSFER" checked> <span>Bank transfer<br><span class="small muted">We show our bank details after you book.</span></span></label></div></div>`;
-  const btn = P.kind === 'RENTAL' || P.kind === 'AIR' || P.kind === 'BUS' ? 'Send request' : P.kind === 'SHARED_AIRPORT' ? 'Request shared seats' : P.quote ? 'Request a quote' : 'Book now';
+  const btn = P.kind === 'RENTAL' || P.kind === 'AIR' || isCoSeat(P) ? 'Send request' : P.kind === 'SHARED_AIRPORT' ? 'Request shared seats' : P.quote ? 'Request a quote' : 'Book now';
   const trip = !['RENTAL', 'AIR'].includes(P.kind), road = W.tab === 'AIRPORT' || W.tab === 'PRIVATE';
   return `<form class="stack" data-form="book" novalidate><div class="summary-line"><span>${P.line}</span><button class="link" data-act="wStep" data-step="${P.back}">Change</button></div>
     <fieldset class="wgroup"><legend>Your contact details</legend>
@@ -1265,13 +1279,13 @@ ACT.wNext1 = () => {
   else if (when <= nowLocal()) W.err = 'That time has already passed. Please check the date and time.';
   if (!W.err) W.step = 2; rerender();
 };
-ACT.wClass = el => { W.mode = 'PRIVATE'; W.cls = el.dataset.cls; W.step = 3; W.err = ''; rerender(); };
-ACT.wShared = () => { W.mode = 'SHARED'; W.cls = null; W.step = 3; W.err = ''; rerender(); };
+ACT.wClass = el => { W.mode = 'PRIVATE'; W.shareCls = null; W.cls = el.dataset.cls; W.step = 3; W.err = ''; rerender(); };
+ACT.wShared = el => { W.mode = 'SHARED'; W.shareCls = el.dataset.cls; W.cls = null; W.step = 3; W.err = ''; rerender(); };
 ACT.wBusNext = () => {
   const b = W.bus; W.err = '';
   if (b.from === b.to) W.err = 'Get on and get off must be different towns.';
   else if (!b.date || b.date < today()) W.err = 'Please choose today or a later date.';
-  else if (!noticeOk(b.date + 'T23:59', true)) W.err = `Bus seats need ${R_().noticeShared} hours notice. For urgent trips, please WhatsApp us.`;
+  else if (!noticeOk(b.date + 'T23:59', true)) W.err = `${b.type === 'VAN' ? 'Van' : 'Bus'} seats need ${R_().noticeShared} hours notice. For urgent trips, please WhatsApp us.`;
   if (!W.err) W.step = 2; rerender();
 };
 ACT.wRentNext = () => {
@@ -1330,12 +1344,12 @@ FORM.book = (f, d) => {
     notifyNew('air ticket request', x.code, `${x.contactName}, ${x.from} to ${x.to}, ${fmtDate(x.departDate)}.`, d.email);
     return done('Request', x, 'request');
   }
-  if (P.kind === 'BUS') {
+  if (isCoSeat(P)) {
     const b = W.bus;
-    const sb = { id: uid(), code: nextCode('seat'), token: randToken(), kind: 'BUS', scheduleId: null, tripId: null, date: b.date, prefTime: b.time, ...contact, traveller, ...bags, pickupTown: b.from, dropTown: b.to,
+    const sb = { id: uid(), code: nextCode('seat'), token: randToken(), kind: b.type, scheduleId: null, tripId: null, date: b.date, prefTime: b.time, ...contact, traveller, ...bags, pickupTown: b.from, dropTown: b.to,
       seats: [], seatsWanted: +b.seats, pricePerSeat: 0, total: 0, advance: 0, advanceMethod: 'NONE', advancePaidAt: null, status: 'NEW', source: 'WEBSITE', notes: d.notes, bus: null, createdAt: now };
-    S.seatBookings.push(sb); audit('seat.create', 'seat', sb.id, `${sb.code} bus seat request from the website.`);
-    notifyNew('bus seat request', sb.code, `${sb.contactName}, ${sb.pickupTown} to ${sb.dropTown}, ${fmtDate(sb.date)}, ${sb.seatsWanted} seats.`, d.email);
+    S.seatBookings.push(sb); audit('seat.create', 'seat', sb.id, `${sb.code} ${SEAT_CO[sb.kind]} seat request from the website.`);
+    notifyNew(SEAT_CO[sb.kind] + ' seat request', sb.code, `${sb.contactName}, ${sb.pickupTown} to ${sb.dropTown}, ${fmtDate(sb.date)}, ${sb.seatsWanted} seats.`, d.email);
     return done('Request', sb, 'booking');
   }
   const t = wTrip(), when = wWhen(), pax = paxW();
@@ -1343,16 +1357,17 @@ FORM.book = (f, d) => {
   else if (when <= nowLocal()) W.err = 'That time has already passed.';
   else if (W.tab === 'AIRPORT' && W.dir === 'ARRIVING' && !W.flightNo.trim()) W.err = 'Please enter your flight number.';
   else if (P.kind !== 'SHARED_AIRPORT' && (!CLASSES[W.cls] || pax > CLASSES[W.cls].max)) W.err = 'Too many passengers for this vehicle.';
+  else if (P.kind === 'SHARED_AIRPORT' && (!CLASSES[W.shareCls] || pax > CLASSES[W.shareCls].max)) W.err = 'Please choose a shared vehicle that fits your group.';
   else if (P.kind === 'SHARED_AIRPORT' && (!W.flightNo.trim() || !noticeOk(when, true))) W.err = `Shared seats need a flight number and ${R_().noticeShared} hours notice.`;
   if (W.err) { W.step = 1; return rerender(); }
   const flight = W.tab === 'AIRPORT' ? { flightNo: W.flightNo.trim().toUpperCase(), dir: W.dir } : { flightNo: '', dir: null };
   if (P.kind === 'SHARED_AIRPORT') {
-    const sp = seatPriceFor(t.fromId, t.toId) || 0, total = sp * pax;
-    const sb = { id: uid(), code: nextCode('seat'), token: randToken(), kind: 'SHARED_AIRPORT', ...flight, flightTime: W.flightTime, scheduleId: null, tripId: null, date: W.date, ...contact, traveller, ...bags,
+    const sp = seatPriceFor(t.fromId, t.toId, W.shareCls) || 0, total = sp * pax;
+    const sb = { id: uid(), code: nextCode('seat'), token: randToken(), kind: 'SHARED_AIRPORT', shareCls: W.shareCls, ...flight, flightTime: W.flightTime, scheduleId: null, tripId: null, date: W.date, ...contact, traveller, ...bags,
       pickupTown: W.dir === 'ARRIVING' ? 'BIA Airport' : locName(W.town), dropTown: W.dir === 'ARRIVING' ? locName(W.town) : 'BIA Airport', seats: [], seatsWanted: pax, pricePerSeat: sp, total, advance: total ? advanceFor(total) : 0,
       advanceMethod: total ? 'BANK_TRANSFER' : 'NONE', advancePaidAt: null, status: 'NEW', source: 'WEBSITE', notes: [W.special, d.notes].filter(Boolean).join(' · '), createdAt: now };
     S.seatBookings.push(sb); audit('seat.create', 'seat', sb.id, `${sb.code} shared airport seat request from the website.`);
-    notifyNew('shared airport seat request', sb.code, `${sb.contactName}, ${sb.pickupTown} to ${sb.dropTown}, ${fmtDate(sb.date)}, flight ${sb.flightNo} ${sb.flightTime}, ${pax} seats.`, d.email);
+    notifyNew('shared airport seat request', sb.code, `${sb.contactName}, ${sb.pickupTown} to ${sb.dropTown}, ${fmtDate(sb.date)}, flight ${sb.flightNo} ${sb.flightTime}, ${pax} seats, shared ${CLASSES[sb.shareCls].label.toLowerCase()}.`, d.email);
     return done('Request', sb, 'booking');
   }
   const price = P.quote ? null : P.total;
@@ -1373,9 +1388,10 @@ function tripRows(x) {
   if (x.flightNo) rows.push(['Flight', `${x.flightNo}, ${x.dir === 'ARRIVING' ? 'lands' : 'takes off'} ${fmtTime((x.flightTime || '').slice(-5))}`]);
   rows.push([seat ? 'Departure time' : x.dir === 'GOING' ? 'Pickup time' : 'Time', seat ? (t ? fmtTime(t) : 'GoEasy will confirm') : fmtTime(x.pickupAt.slice(11))]);
   if (x.pickupTime) rows.push(['Your pickup time', fmtTime(x.pickupTime)]);
+  if (x.shareCls) rows.push(['Shared vehicle', `Shared ${CLASSES[x.shareCls].label}`]);
   if (seat) rows.push(['Seats', x.seats.length ? x.seats.join(', ') : `${x.seatsWanted} (numbers to be confirmed)`]);
   else rows.push(['Vehicle', CLASSES[x.cls].label + (v ? ` (${v.regNo}${v.colour ? ', ' + v.colour : ''})` : '')]);
-  if (x.bus) rows.push(['Bus', `${x.bus.operator} · ${x.bus.number}`]);
+  if (x.bus) rows.push([x.kind === 'VAN' ? 'Van' : 'Bus', `${x.bus.operator} · ${x.bus.number}`]);
   rows.push(['Passengers', seat ? x.seatsWanted : `${x.pax}${x.children ? ` (${x.children} child${x.children > 1 ? 'ren' : ''}, ${x.childSeats} child seat${x.childSeats === 1 ? '' : 's'})` : ''}`], ['Luggage', bagText(x)]);
   if (x.special) rows.push(['Special needs', x.special]);
   if (x.dir === 'ARRIVING') rows.push(['Meeting point', trip?.meetingPoint || R_().meeting]);
@@ -1390,12 +1406,12 @@ function confirmPage(tok) {
   const seat = isSeatBk(x), r = R_();
   const quote = seat ? !(x.total > 0) : x.priceType === 'QUOTE' && x.status === 'QUOTE_REQUESTED';
   const waitingTrip = x.kind === 'SHARED_AIRPORT' && !x.tripId && x.status === 'NEW';
-  const waitingBus = x.kind === 'BUS' && x.status === 'NEW';
+  const waitingBus = isCoSeat(x) && x.status === 'NEW';
   const cancelled = x.status === 'CANCELLED', paid = !!x.advancePaidAt;
   let title = 'Booking received', next;
   if (cancelled) { title = 'Booking cancelled'; next = `<div class="errbox">This booking was cancelled.${x.cancelledReason ? ' Reason: ' + esc(x.cancelledReason) : ''}${x.outcome ? '<br>' + esc(OUTCOME_LABEL[x.outcome]) + (refundsOf(x) ? `: ${rs(refundsOf(x))} refunded.` : '.') : ''}</div>`; }
   else if (waitingTrip) { title = 'Shared seat request sent'; next = `<div class="infobox"><b>What happens next</b><p style="margin:4px 0 0">We group travellers on flights around yours and set one departure time. We will WhatsApp you the departure time and meeting point at least ${r.sharedConfirmHours} hours before you travel.${x.total ? ` Then pay the advance of ${rs(x.advance)} to confirm.` : ' We will also confirm the price.'}</p></div>`; }
-  else if (waitingBus) { title = 'Bus seat request sent'; next = `<div class="infobox"><b>What happens next</b><p style="margin:4px 0 0">We book your seats with the bus operator and send you the bus number, seat numbers and price on WhatsApp. Nothing to pay now.</p></div>`; }
+  else if (waitingBus) { const w = SEAT_CO[x.kind]; title = `${w[0].toUpperCase() + w.slice(1)} seat request sent`; next = `<div class="infobox"><b>What happens next</b><p style="margin:4px 0 0">We book your seats and send you the ${w} details, seat numbers and price on WhatsApp. Nothing to pay now.</p></div>`; }
   else if (quote) { title = 'Quote request sent'; next = `<div class="infobox"><b>What happens next</b><p style="margin:4px 0 0">We will check the trip and send you a price on WhatsApp, usually within a few hours. Nothing to pay now.</p></div>`; }
   else if (paid) next = `<div class="okbox">Advance of ${rs(x.advance)} received. Thank you. Pay ${rs(x.total - x.advance)} on the day.</div>`;
   else next = `<div class="infobox"><b>Next step: pay the advance of ${rs(x.advance)}</b><p class="small" style="margin:4px 0 8px">Transfer the advance to this account and send us the slip on WhatsApp. We confirm your booking when we receive it.</p><pre style="white-space:pre-wrap;font-family:inherit;margin:0;background:#fff;border-radius:8px;padding:10px;border:1px solid var(--line)">${esc(S.settings.bankDetails)}</pre></div>`;
@@ -1421,7 +1437,7 @@ function confirmPage(tok) {
 function nextStepsHtml(x, f) { // a plain "what happens next" list with the current step marked
   let steps;
   if (f.waitingTrip) steps = [['We got your request', true], ['We set the departure time around the flights and WhatsApp you', false], [x.total ? `You pay the advance of ${rs(x.advance)}` : 'We confirm the price', false], ['We meet you at BIA', false]];
-  else if (f.waitingBus) steps = [['We got your request', true], ['We book the seats with the bus company', false], ['We WhatsApp you the bus, seats and price', false]];
+  else if (f.waitingBus) steps = [['We got your request', true], [`We book the seats with the ${SEAT_CO[x.kind]} company`, false], [`We WhatsApp you the ${SEAT_CO[x.kind]}, seats and price`, false]];
   else if (f.quote) steps = [['We got your request', true], ['We WhatsApp you a price, usually within a few hours', false], ['You pay a small advance to confirm', false], ['We send your driver details before the trip', false]];
   else steps = [['Booking received', true], [`Pay the advance of ${rs(x.advance)}`, f.paid], ["We confirm and send your driver's name and phone", ['ASSIGNED', 'COMPLETED'].includes(x.status) || (isSeatBk(x) && x.status === 'CONFIRMED')], [x.dir === 'ARRIVING' ? 'Meet your driver in the arrival lobby' : 'Your trip', x.status === 'COMPLETED']];
   const cur = steps.findIndex(z => !z[1]);
@@ -1931,9 +1947,9 @@ function aShell(u, page, inner) {
   const airportOpen = S.bookings.filter(b => b.kind === 'AIRPORT' && ['NEW', 'QUOTE_REQUESTED', 'CONFIRMED'].includes(b.status)).length;
   if (page === 'bookings' && R.q.kind === 'AIRPORT') page = 'bookings?kind=AIRPORT';
   if (page === 'shared-trips') page = 'shared-trips?tab=' + (R.q.tab === 'bus' ? 'bus' : 'airport');
-  const waitAir = S.seatBookings.filter(b => b.kind === 'SHARED_AIRPORT' && b.status === 'NEW' && !b.tripId).length, waitBus = S.seatBookings.filter(b => b.kind === 'BUS' && b.status === 'NEW').length;
+  const waitAir = S.seatBookings.filter(b => b.kind === 'SHARED_AIRPORT' && b.status === 'NEW' && !b.tripId).length, waitBus = S.seatBookings.filter(b => isCoSeat(b) && b.status === 'NEW').length;
   const groups = [['', [['dashboard', 'Dashboard']]],
-    ['Trips', [['bookings', 'All bookings', c.bookings], ['bookings?kind=AIRPORT', 'Airport bookings', airportOpen], ['shared-trips?tab=airport', 'Shared airport seats', waitAir], ['shared-trips?tab=bus', 'Bus seats', waitBus]]],
+    ['Trips', [['bookings', 'All bookings', c.bookings], ['bookings?kind=AIRPORT', 'Airport bookings', airportOpen], ['shared-trips?tab=airport', 'Shared airport seats', waitAir], ['shared-trips?tab=bus', 'Bus & van seats', waitBus]]],
     ['Requests', [['rentals', 'Rentals', c.rentals], ['air-tickets', 'Air tickets', c.air]]],
     ['Partners', [['owners', 'Owners and vehicles'], ['approvals', 'Approvals', c.approvals]]],
     ['Money', [['finance', 'Finance', c.payments]]],
@@ -1951,7 +1967,7 @@ function aShell(u, page, inner) {
 const HELP = {
   bookings: ['Every private car, van and KDH trip, from the website and from phone or WhatsApp.', ['Open a booking to confirm it, set a quote price or mark the advance received.', 'Assign a vehicle on the right side of the booking. The money breakdown updates as you type.', 'After the trip, mark it completed. The owner\'s settlement then becomes due.']],
   'shared-trips?tab=airport': ['Shared seats from and to BIA. Passengers on nearby flights share one vehicle.', ['Tick the waiting requests on the same day and direction.', 'Create a trip with one departure time (or add them to an open trip).', 'Open the trip, send each passenger the departure details on WhatsApp, and assign a vehicle.']],
-  'shared-trips?tab=bus': ['Bus seats between Colombo and Akkaraipattu. Buses belong to bus companies, not to GoEasy.', ['Book the seats with the bus company.', 'Enter the bus, departure time, seat numbers and price, then press Confirm seats.', 'Send the e-ticket on WhatsApp.']],
+  'shared-trips?tab=bus': ['Bus and van seat requests between Colombo and Akkaraipattu. The customer asks for a number of seats; you book them and give the seat numbers.', ['Book the seats with the bus or van company.', 'Enter the company, vehicle number, departure time, seat numbers and price, then press Confirm seats.', 'Send the e-ticket on WhatsApp.']],
   rentals: ['Self-drive requests. No payment happens on the website.', ['Call or WhatsApp the customer.', 'Change the status as you go: Contacted, Confirmed, Completed.', 'Write the agreed price and deposit notes so the team can see them.']],
   'air-tickets': ['Air ticket requests, booked through the licensed partner.', ['Check fares with the partner.', 'Enter the fare and your service fee, set the status to Quoted, and send the fares on WhatsApp.', 'When the ticket is issued, set Ticketed.']],
   finance: ['All platform money in one place: what customers paid, what owners collected, commission, and who owes whom.', ['Overview: the numbers for a date range.', 'Owner settlements: verify payments owners record, and pay owners what GoEasy owes.', 'Reports: print or export for the accountant.']],
@@ -2027,7 +2043,7 @@ function aDashboard(u) {
   const changes = [...S.bookings, ...S.seatBookings, ...S.rentalRequests, ...S.airRequests].filter(x => x.changeRequestedAt && !x.changeHandledAt && x.status !== 'CANCELLED').length;
   const items = [[changes, 'Customer change requests', 'bookings?status=CHANGE'], [overdue, 'Shared seat requests overdue (tell the time now)', 'shared-trips'], [noDriver, `Trips without driver details (next ${r.driverDueHours} h)`, 'bookings?status=ASSIGNED'], [flightToday, 'Airport arrivals today: flight not checked', 'bookings?kind=AIRPORT&status=FLIGHT'],
     [n('QUOTE_REQUESTED'), 'Quotes to price', 'bookings?status=QUOTE_REQUESTED'], [n('NEW'), 'New bookings to confirm', 'bookings?status=NEW'], [n('CONFIRMED'), 'Confirmed, no vehicle yet', 'bookings?status=CONFIRMED'],
-    [waiting.length - overdue, 'Shared seat requests to group', 'shared-trips'], [tripsNoVehicle, 'Shared trips without a vehicle', 'shared-trips'], [S.seatBookings.filter(b => b.kind === 'BUS' && b.status === 'NEW').length, 'Bus seat requests to book', 'shared-trips?tab=bus'],
+    [waiting.length - overdue, 'Shared seat requests to group', 'shared-trips'], [tripsNoVehicle, 'Shared trips without a vehicle', 'shared-trips'], [S.seatBookings.filter(b => isCoSeat(b) && b.status === 'NEW').length, 'Bus and van seat requests to book', 'shared-trips?tab=bus'],
     [c.rentals, 'New rental requests', 'rentals'], [c.air, 'New air ticket requests', 'air-tickets'],
     [advDue, 'Advances not received', 'bookings?status=ADVANCE_DUE'], [c.approvals, 'Owners and vehicles to approve', 'approvals'], [c.payments, 'Owner payments to verify', 'finance?tab=owners'], [expiring, 'Vehicles with documents expiring', 'owners?filter=expiry']].filter(x => x[0] > 0);
   const next7 = S.bookings.filter(b => b.status !== 'CANCELLED' && b.pickupAt >= now && b.pickupAt <= addDays(T, 7) + 'T23:59').sort((a, b) => a.pickupAt.localeCompare(b.pickupAt));
@@ -2666,7 +2682,7 @@ function reportBuild(type) {
   const rows = [
     ['Airport pickup & drop', t.filter(b => b.kind === 'AIRPORT').length, sum(t.filter(b => b.kind === 'AIRPORT'), b => b.total)],
     ['Private vehicle hire', t.filter(b => b.kind === 'PRIVATE').length, sum(t.filter(b => b.kind === 'PRIVATE'), b => b.total)],
-    ...['SHARED_AIRPORT', 'BUS'].map(k => [KIND_LABEL[k] + 's', s.filter(b => b.kind === k).length, sum(s.filter(b => b.kind === k), b => b.total)]),
+    ...['SHARED_AIRPORT', 'BUS', 'VAN'].map(k => [KIND_LABEL[k] + 's', s.filter(b => b.kind === k).length, sum(s.filter(b => b.kind === k), b => b.total)]),
     ...['WEBSITE', 'PHONE', 'WHATSAPP', 'WALK_IN'].map(src => [`Booked by: ${SOURCE_LABEL[src]}`, live.filter(b => b.source === src).length, sum(live.filter(b => b.source === src), b => b.total)]),
     ...['NEW', 'QUOTE_REQUESTED', 'CONFIRMED', 'ASSIGNED', 'COMPLETED', 'CANCELLED'].map(x => [`Status: ${STATUS_LABEL[x]}`, [...trips, ...seats].filter(b => b.status === x).length, sum([...trips, ...seats].filter(b => b.status === x), b => b.total)]),
   ];
@@ -2716,17 +2732,18 @@ LIVE.importCsv = el => {
 };
 
 /* ---------- prices ---------- */
+const PRICE_LABEL = { car: 'Car', van: 'Van', kdh: 'KDH', seatCAR: 'Shared car seat', seatVAN: 'Shared van seat', seatKDH: 'Shared KDH seat' };
 function aPrices() {
   const locs = activeLocs();
   return `<div class="ph-row"><h1>Prices</h1></div><div class="stack-lg">
   ${S.settings.samplePrices ? `<div class="notice row between wrapx"><span><b>Sample prices.</b> These are example prices. Replace them with real prices before go-live.</span><button class="btn btn-ghost btn-sm" data-act="clearSample">These are real prices now</button></div>` : ''}
   <div class="card"><div class="card-h"><h3>Route prices</h3><span class="small muted">Prices work both ways (A to B = B to A). Empty = customer gets a quote.</span></div>
-  <div class="tbl-wrap"><table class="tbl"><thead><tr><th>From</th><th>To</th><th class="right">Car</th><th class="right">Van</th><th class="right">KDH</th><th class="right">Shared seat<br><span class="tiny muted">per person</span></th><th>Active</th></tr></thead><tbody>
-    ${S.prices.map(p => `<tr class="${p.active ? '' : 'past'}"><td>${esc(locName(p.fromId))}</td><td>${esc(locName(p.toId))}</td>${['car', 'van', 'kdh', 'seat'].map(k => `<td class="right"><input class="input num" style="width:110px;text-align:right" type="number" min="0" step="100" value="${p[k] ?? ''}" data-live="priceEdit" data-id="${p.id}" data-k="${k}" aria-label="${k === 'seat' ? 'shared seat' : k} price"></td>`).join('')}
+  <div class="tbl-wrap"><table class="tbl"><thead><tr><th>From</th><th>To</th><th class="right">Car</th><th class="right">Van</th><th class="right">KDH</th><th class="right">Shared car<br><span class="tiny muted">per seat</span></th><th class="right">Shared van<br><span class="tiny muted">per seat</span></th><th class="right">Shared KDH<br><span class="tiny muted">per seat</span></th><th>Active</th></tr></thead><tbody>
+    ${S.prices.map(p => `<tr class="${p.active ? '' : 'past'}"><td>${esc(locName(p.fromId))}</td><td>${esc(locName(p.toId))}</td>${['car', 'van', 'kdh', 'seatCAR', 'seatVAN', 'seatKDH'].map(k => `<td class="right"><input class="input num" style="width:100px;text-align:right" type="number" min="0" step="100" value="${p[k] ?? ''}" data-live="priceEdit" data-id="${p.id}" data-k="${k}" aria-label="${PRICE_LABEL[k]} price"></td>`).join('')}
       <td><label class="check" style="padding:0"><input type="checkbox" ${p.active ? 'checked' : ''} data-live="priceEdit" data-id="${p.id}" data-k="active"> <span>Active</span></label></td></tr>`).join('')}</tbody></table></div>
   <form class="row wrapx" data-form="addRoute" style="margin-top:14px;align-items:flex-end">${field('From', `<select class="input" name="fromId">${locs.map(l => opt(l.id, l.name)).join('')}</select>`)}${field('To', `<select class="input" name="toId">${locs.map(l => opt(l.id, l.name, 'loc-colombo')).join('')}</select>`)}
-    ${['car', 'van', 'kdh', 'seat'].map(k => field(k === 'kdh' ? 'KDH' : k === 'seat' ? 'Shared seat' : k[0].toUpperCase() + k.slice(1), `<input class="input" type="number" min="0" step="100" name="${k}" style="width:110px">`)).join('')}<button class="btn btn-ghost" style="margin-bottom:2px">Add route</button></form></div>
-  <form class="card stack" data-form="moneySettings" style="max-width:560px"><h3>Advance</h3><div class="grid g2">${field('Advance (% of total)', `<input class="input" type="number" min="0" max="100" name="advancePercent" value="${S.settings.advancePercent}">`, 'Rounded to the nearest Rs. 100.')}</div><p class="small muted" style="margin:0">Shared airport seat prices are in the Shared seat column above. Bus seat prices come from the bus company; you enter them on each bus booking.</p><div><button class="btn">Save</button></div></form></div>`;
+    ${['car', 'van', 'kdh', 'seatCAR', 'seatVAN', 'seatKDH'].map(k => field(PRICE_LABEL[k], `<input class="input" type="number" min="0" step="100" name="${k}" style="width:100px">`)).join('')}<button class="btn btn-ghost" style="margin-bottom:2px">Add route</button></form></div>
+  <form class="card stack" data-form="moneySettings" style="max-width:560px"><h3>Advance</h3><div class="grid g2">${field('Advance (% of total)', `<input class="input" type="number" min="0" max="100" name="advancePercent" value="${S.settings.advancePercent}">`, 'Rounded to the nearest Rs. 100.')}</div><p class="small muted" style="margin:0">Shared airport seat prices are per person, for each shared vehicle (car, van, KDH). Bus and van seat prices come from the company; you enter them on each request.</p><div><button class="btn">Save</button></div></form></div>`;
 }
 ACT.clearSample = () => { S.settings.samplePrices = false; save(); rerender(); };
 LIVE.priceEdit = (el, e) => {
@@ -2739,7 +2756,7 @@ FORM.addRoute = (f, d) => {
   if (d.fromId === d.toId) return toast('From and To must be different.', 'error');
   if (findRoute(d.fromId, d.toId) || S.prices.some(p => (p.fromId === d.fromId && p.toId === d.toId) || (p.fromId === d.toId && p.toId === d.fromId))) return toast('This route already exists. Edit it in the table.', 'error');
   const n = k => d[k] ? parseInt(d[k], 10) : null;
-  S.prices.push({ id: uid(), fromId: d.fromId, toId: d.toId, car: n('car'), van: n('van'), kdh: n('kdh'), seat: n('seat'), active: true }); save(); toast('Route added.'); rerender();
+  S.prices.push({ id: uid(), fromId: d.fromId, toId: d.toId, car: n('car'), van: n('van'), kdh: n('kdh'), seatCAR: n('seatCAR'), seatVAN: n('seatVAN'), seatKDH: n('seatKDH'), active: true }); save(); toast('Route added.'); rerender();
 };
 FORM.moneySettings = (f, d) => {
   const a = parseInt(d.advancePercent, 10);
@@ -2804,11 +2821,11 @@ function departureText(b) { // tell a passenger their shared departure
 }
 function seatTabs(tab) {
   const n = k => S.seatBookings.filter(b => b.kind === k && b.status === 'NEW' && (k !== 'SHARED_AIRPORT' || !b.tripId)).length;
-  return `<div class="chips" style="margin-bottom:16px">${[['airport', 'Shared airport seats', n('SHARED_AIRPORT')], ['bus', 'Bus seats', n('BUS')]].map(([k, l, c]) => `<a class="chip ${tab === k ? 'on' : ''}" href="#/admin/shared-trips?tab=${k}">${l}${c ? ` <span class="c">${c}</span>` : ''}</a>`).join('')}</div>`;
+  return `<div class="chips" style="margin-bottom:16px">${[['airport', 'Shared airport seats', n('SHARED_AIRPORT')], ['bus', 'Bus & van seats', n('BUS') + n('VAN')]].map(([k, l, c]) => `<a class="chip ${tab === k ? 'on' : ''}" href="#/admin/shared-trips?tab=${k}">${l}${c ? ` <span class="c">${c}</span>` : ''}</a>`).join('')}</div>`;
 }
 function aSharingVan() {
   const tab = R.q.tab || 'airport';
-  if (tab === 'bus') return `<div class="ph-row"><h1>Bus seats</h1></div>${seatTabs(tab)}${busSection()}`;
+  if (tab === 'bus') return `<div class="ph-row"><h1>Bus & van seats</h1></div>${seatTabs(tab)}${busSection()}`;
   return `<div class="ph-row"><h1>Shared airport seats</h1></div>${seatTabs(tab)}${airportSection()}`;
 }
 function airportSection() {
@@ -2825,10 +2842,10 @@ function airportSection() {
   return `<div class="stack-lg">
   <div class="card"><div class="card-h"><h3>Seat requests waiting (${waiting.length})</h3><span class="small muted">Group requests on the same day and direction into one shared trip. Tell each customer the time at least ${r.sharedConfirmHours} h before travel.</span></div>
     ${waiting.length ? Object.entries(groups).map(([k, list]) => { const [d, dir] = k.split('|'); return `<h4 style="margin:12px 0 6px">${fmtDay(d)} · ${dir === 'ARRIVING' ? 'Arriving (BIA to towns)' : 'Going to BIA'}</h4>
-      <div class="tbl-wrap"><table class="tbl"><thead><tr><th style="width:44px"></th><th>Code</th><th>Customer</th><th>Flight</th><th>${dir === 'ARRIVING' ? 'Drop town' : 'Pickup town'}</th><th class="right">Seats</th><th>Bags</th><th class="right">Price / seat</th></tr></thead><tbody>
+      <div class="tbl-wrap"><table class="tbl"><thead><tr><th style="width:44px"></th><th>Code</th><th>Customer</th><th>Shares a</th><th>Flight</th><th>${dir === 'ARRIVING' ? 'Drop town' : 'Pickup town'}</th><th class="right">Seats</th><th>Bags</th><th class="right">Price / seat</th></tr></thead><tbody>
       ${list.map(b => { const late = toMin(b.date + 'T' + (b.flightTime || '00:00')) - toMin(now) <= r.sharedConfirmHours * 60; return `<tr><td><input type="checkbox" style="width:20px;height:20px" data-live="grpSel" data-id="${b.id}" ${UI.grp.includes(b.id) ? 'checked' : ''} aria-label="Select ${esc(b.code)}"></td>
         <td><b>${esc(b.code)}</b>${late ? '<br><span class="pill p-SOON">Overdue</span>' : ''}${b.changeRequestedAt && !b.changeHandledAt ? '<br><span class="pill p-SOON">Change asked</span>' : ''}</td><td>${esc(b.contactName)}<br><span class="small muted">${esc(showPhone(b.contactPhone))}${b.traveller ? ' · for ' + esc(b.traveller.name) : ''}</span></td>
-        <td class="num">${esc(b.flightNo)}<br><span class="small muted">${b.dir === 'ARRIVING' ? 'lands' : 'takes off'} ${fmtTime(b.flightTime)}</span></td><td>${esc(b.dir === 'ARRIVING' ? b.dropTown : b.pickupTown)}</td><td class="right num">${b.seatsWanted}</td><td class="small">${bagText(b)}${b.bigBags > b.seatsWanted * SEAT_BAGS[0] ? ' <span class="pill p-SOON">Extra bags</span>' : ''}</td>
+        <td>${b.shareCls ? CLASSES[b.shareCls].label : '–'}</td><td class="num">${esc(b.flightNo)}<br><span class="small muted">${b.dir === 'ARRIVING' ? 'lands' : 'takes off'} ${fmtTime(b.flightTime)}</span></td><td>${esc(b.dir === 'ARRIVING' ? b.dropTown : b.pickupTown)}</td><td class="right num">${b.seatsWanted}</td><td class="small">${bagText(b)}${b.bigBags > b.seatsWanted * SEAT_BAGS[0] ? ' <span class="pill p-SOON">Extra bags</span>' : ''}</td>
         <td class="right num">${b.pricePerSeat ? rs(b.pricePerSeat) : '<span class="muted">Not set</span>'}</td></tr>`; }).join('')}</tbody></table></div>`; }).join('') : '<div class="empty">No requests waiting.</div>'}
     ${sel.length ? `<div class="card flat stack" style="margin-top:14px;background:#fbfcfa">${!same ? '<div class="warnbox small">Pick requests on the same day and direction.</div>' : `
       <b>${sel.length} request${sel.length > 1 ? 's' : ''} selected · ${seatsSel} seat${seatsSel > 1 ? 's' : ''}</b>
@@ -2836,7 +2853,7 @@ function airportSection() {
         ${needPrice ? field('Seat price (Rs.)', `<input class="input" type="number" min="1" name="price" required style="width:130px">`) : ''}<button class="btn btn-ghost" style="margin-bottom:2px">Add to trip</button></form>` : ''}
       <form class="stack" data-form="newTrip"><h4 style="margin:0">Create a new shared trip</h4><div class="grid g3">
         ${field(sel[0].dir === 'ARRIVING' ? 'Leaves BIA at' : 'First pickup at', `<input class="input" type="time" name="time" value="${sugg}" required>`, sel[0].dir === 'ARRIVING' ? `Last flight lands ${fmtTime(lastFlight)}. Allow time for immigration and bags.` : 'Set each passenger\'s pickup time on the trip page.')}
-        ${field('Vehicle class', `<select class="input" name="cls">${Object.entries(CLASSES).map(([k, c]) => opt(k, `${c.label} (up to ${c.max})`, seatsSel > 9 ? 'KDH' : 'VAN')).join('')}</select>`)}
+        ${field('Vehicle class', `<select class="input" name="cls">${Object.entries(CLASSES).map(([k, c]) => opt(k, `${c.label} (up to ${c.max})`, sel[0].shareCls || (seatsSel > 9 ? 'KDH' : 'VAN'))).join('')}</select>`, new Set(sel.map(b => b.shareCls)).size > 1 ? 'These customers asked for different vehicles. Tell them which one they get.' : `Customers asked for a shared ${CLASSES[sel[0].shareCls || 'VAN'].label.toLowerCase()}.`)}
         ${field('Seats for sale', `<input class="input" type="number" min="${seatsSel}" max="14" name="capacity" value="${Math.max(seatsSel, 9)}">`, 'Vehicle seats minus the driver.')}
         ${field(sel[0].dir === 'ARRIVING' ? 'Towns (end)' : 'Towns (start)', `<input class="input" name="towns" value="${esc([...new Set(sel.map(b => b.dir === 'ARRIVING' ? b.dropTown : b.pickupTown))].join(', '))}">`)}
         ${sel[0].dir === 'ARRIVING' ? field('Meeting point', `<input class="input" name="meeting" value="${esc(r.meeting)}">`) : ''}
@@ -2945,26 +2962,26 @@ function completeTrip(t) {
   audit('trip.complete', 'trip', t.id, `${t.code} marked completed.`); save();
 }
 function busSection() {
-  const list = S.seatBookings.filter(b => b.kind === 'BUS').sort((a, b) => (b.status === 'NEW') - (a.status === 'NEW') || a.date.localeCompare(b.date));
+  const list = S.seatBookings.filter(b => isCoSeat(b)).sort((a, b) => (b.status === 'NEW') - (a.status === 'NEW') || a.date.localeCompare(b.date));
   return `<div class="stack-lg">
   ${list.map(b => `<form class="card stack" data-form="busConfirm" data-id="${b.id}"><div class="row between wrapx"><div><b>${esc(b.code)}</b> ${pill(b.status)}<br><span class="small muted">${esc(b.contactName)} · ${esc(showPhone(b.contactPhone))}</span></div>
-      <div class="right"><b>${esc(b.pickupTown)} to ${esc(b.dropTown)}</b><br><span class="small">${fmtDay(b.date)}${b.prefTime ? ' · wants ' + BUS_TIME[b.prefTime].toLowerCase() : ''} · ${b.seatsWanted} seat(s) · ${bagText(b)}</span></div></div>
+      <div class="right"><span class="pill ${b.kind === 'VAN' ? 'p-CONFIRMED' : 'p-NEW'}">${KIND_LABEL[b.kind]}</span> <b>${esc(b.pickupTown)} to ${esc(b.dropTown)}</b><br><span class="small">${fmtDay(b.date)}${b.prefTime ? ' · wants ' + BUS_TIME[b.prefTime].toLowerCase() : ''} · ${b.seatsWanted} seat(s) · ${bagText(b)}</span></div></div>
     ${b.notes ? `<div class="small muted">Notes: ${esc(b.notes)}</div>` : ''}
-    ${b.status === 'NEW' ? `<div class="grid g3">${field('Bus operator', `<input class="input" name="operator" required>`)}${field('Bus number', `<input class="input" name="number" required>`)}${field('Departure time', `<input class="input" type="time" name="time" required>`)}
+    ${b.status === 'NEW' ? `<div class="grid g3">${field(b.kind === 'VAN' ? 'Van company or owner' : 'Bus company', `<input class="input" name="operator" required>`)}${field(b.kind === 'VAN' ? 'Van number' : 'Bus number', `<input class="input" name="number" required>`)}${field('Departure time', `<input class="input" type="time" name="time" required>`)}
       ${field('Seat numbers', `<input class="input" name="seats" placeholder="21, 22" required>`)}${field('Price per seat (Rs.)', `<input class="input" type="number" min="1" name="price" required>`)}</div>
       <div class="row wrapx"><button class="btn btn-sm">Confirm seats</button><button type="button" class="btn btn-danger btn-sm" data-act="seatCancel" data-id="${b.id}">Cancel</button></div>`
     : b.status === 'CANCELLED' ? `<div class="small muted">Cancelled: ${esc(b.cancelledReason)}</div>`
-    : `<div class="small">${esc(b.bus.operator)} · bus ${esc(b.bus.number)} · leaves ${fmtTime(b.bus.time)} · seats <b>${b.seats.join(', ')}</b> · ${rs(b.total)} <span style="color:${b.advancePaidAt ? 'var(--muted)' : 'var(--amber)'}">(advance ${rs(b.advance)} ${b.advancePaidAt ? 'paid' : 'due'})</span></div>
+    : `<div class="small">${esc(b.bus.operator)} · ${SEAT_CO[b.kind]} ${esc(b.bus.number)} · leaves ${fmtTime(b.bus.time)} · seats <b>${b.seats.join(', ')}</b> · ${rs(b.total)} <span style="color:${b.advancePaidAt ? 'var(--muted)' : 'var(--amber)'}">(advance ${rs(b.advance)} ${b.advancePaidAt ? 'paid' : 'due'})</span></div>
       <div class="row wrapx"><a class="btn btn-wa btn-sm" target="_blank" rel="noopener" href="${waLink(b.contactWhatsapp || b.contactPhone, eticketText(b))}">${IC.wa} E-ticket</a>${!b.advancePaidAt ? `<button type="button" class="btn btn-ghost btn-sm" data-act="seatAdvance" data-id="${b.id}">Advance received</button>` : ''}
-        ${b.status === 'CONFIRMED' ? `<button type="button" class="btn btn-sm" data-act="seatStatus" data-id="${b.id}" data-to="COMPLETED">Complete</button><button type="button" class="btn btn-danger btn-sm" data-act="seatCancel" data-id="${b.id}">Cancel</button>` : ''}</div>`}</form>`).join('') || '<div class="card empty">No bus seat requests.</div>'}</div>`;
+        ${b.status === 'CONFIRMED' ? `<button type="button" class="btn btn-sm" data-act="seatStatus" data-id="${b.id}" data-to="COMPLETED">Complete</button><button type="button" class="btn btn-danger btn-sm" data-act="seatCancel" data-id="${b.id}">Cancel</button>` : ''}</div>`}</form>`).join('') || '<div class="card empty">No bus or van seat requests.</div>'}</div>`;
 }
 FORM.busConfirm = (f, d) => {
   const b = S.seatBookings.find(x => x.id === f.dataset.id), price = parseInt(d.price, 10), seats = d.seats.split(/[\s,]+/).filter(Boolean).map(Number);
-  if (!d.operator || !d.number || !d.time) return toast('Please enter the operator, bus number and time.', 'error');
+  if (!d.operator || !d.number || !d.time) return toast(`Please enter the company, ${SEAT_CO[b.kind]} number and time.`, 'error');
   if (seats.length !== b.seatsWanted || seats.some(n => !Number.isInteger(n) || n < 1)) return toast(`Please enter ${b.seatsWanted} seat number(s).`, 'error');
   if (!Number.isInteger(price) || price <= 0) return toast('Please enter the price per seat.', 'error');
   Object.assign(b, { bus: { operator: d.operator, number: d.number, time: d.time }, seats, pricePerSeat: price, total: price * b.seatsWanted, advanceMethod: 'BANK_TRANSFER', status: 'CONFIRMED' }); b.advance = advanceFor(b.total);
-  audit('seat.bus', 'seat', b.id, `${b.code} bus seats confirmed: ${d.operator} ${d.number}, seats ${seats.join(', ')}, ${rs(b.total)}.`); save(); rerender();
+  audit('seat.bus', 'seat', b.id, `${b.code} ${SEAT_CO[b.kind]} seats confirmed: ${d.operator} ${d.number}, seats ${seats.join(', ')}, ${rs(b.total)}.`); save(); rerender();
   toast('Seats confirmed.', '', { href: waLink(b.contactWhatsapp || b.contactPhone, eticketText(b)), text: 'Send e-ticket' });
 };
 
