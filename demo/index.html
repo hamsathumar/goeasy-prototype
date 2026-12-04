@@ -808,6 +808,11 @@ select.ge-input { appearance: none; background-image: linear-gradient(45deg, tra
 /* Signed-in customers on phones: tab bar at the bottom (Book, My trips, Help, Profile). Help is WhatsApp, so the floating button hides. */
 .tabs-bar { position: sticky; bottom: 0; z-index: 3; }
 .chat-float.has-tabs { display: none; }
+/* The tab bar replaces the footer on phones: help is in the Help tab, the account pages in the others. */
+.pg:has(.tabs-bar) .foot { display: none; }
+@container pg (min-width: 1024px) {
+  .pg:has(.tabs-bar) .foot { display: block; }
+}
 @container pg (min-width: 1024px) {
   .tabs-bar { display: none; }
   .chat-float.has-tabs { display: flex; }
@@ -1809,7 +1814,7 @@ a { color: #0B5563; } a:hover { color: #073840; }
 @media (min-width: 560px) { .demo-welcome-go { grid-template-columns: 1fr 1fr; } .demo-welcome-go > :first-child { grid-column: 1 / -1; } }
 
 .demo-toast-wrap { position: fixed; left: 0; right: 0; top: 16px; z-index: 110; display: flex; justify-content: center; pointer-events: none; padding: 0 16px; }
-.demo-toast { animation: demo-pop 220ms cubic-bezier(.2,.7,.2,1) both; pointer-events: auto; }
+.demo-toast { animation: demo-pop 220ms cubic-bezier(.2,.7,.2,1) both; pointer-events: none; }
 
 .demo-acct { position: absolute; z-index: 70; background: #fff; border-radius: 12px; box-shadow: 0 10px 30px rgba(0,0,0,.18); border: 1px solid #E1E9EA;
   padding: 6px; display: grid; min-width: 180px; animation: demo-pop 160ms ease both; }
@@ -2804,7 +2809,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
   function people() { return (store.trip.adults || 0) + (store.trip.children || 0); }
 
   /* Text swaps on the customer booking screens: the sample trip becomes the visitor's trip. */
-  var FLOW = { Vehicles: 1, PrivateVehicles: 1, Details: 1, SeatDetails: 1, Booking: 1, ETicket: 1 };
+  var FLOW = { Vehicles: 1, Details: 1, SeatDetails: 1, Booking: 1, ETicket: 1 };
   function swaps(screen) {
     var t = store.trip, out = [], D = DEFAULT.trip;
     if (FLOW[screen]) {
@@ -2831,10 +2836,12 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
       if (kind !== "van" && PH.van && PH[kind]) out.push([PH.van, PH[kind], "tpl"]);
       if (v && !v.shared && store.vehicle !== "pvan") {
         var adv = v.total * 0.25;
-        out.push([/Rs\. 30,000/g, rs(v.total)], [/Rs\. 7,500/g, rs(adv)], [/Rs\. 22,500/g, rs(v.total - adv)]);
+        var only = screen === "Vehicles" ? "tpl" : undefined; /* on step 2 the cards keep their own prices */
+        out.push([/Rs\. 30,000/g, rs(v.total), only], [/Rs\. 7,500/g, rs(adv), only], [/Rs\. 22,500/g, rs(v.total - adv), only]);
         out.push([/Private Van/g, v.label]);
         out.push([/Up to 9 passengers, 6 large \+ 6 small bags/g, v.cap === 12 ? "Up to 12 passengers, 10 large + 10 small bags" : "Up to 3 passengers, 2 large + 2 small bags"]);
         if (screen !== "Vehicles") out.push([/(['>])Van(['<])/g, "$1" + v.cls + "$2"]);
+        if (screen === "ETicket") out.push([/'Van \(PD-3320\)'/g, "'" + v.cls + " (PD-3320)'"]);
       }
     }
     var pub = !/^(Admin|Partner|Email)/.test(screen);
@@ -2882,6 +2889,15 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
 
   /* Wiring the components: choices update the store. */
   function wire(screen, comp, p) {
+    /* The home form shows what the visitor already entered. */
+    if (screen === "Main") {
+      var t = store.trip, D = DEFAULT.trip;
+      var STEP = { "Adults": "adults", "Children": "children", "Large bags": "large", "Small bags": "small" };
+      if (comp === "Stepper" && STEP[p.label] && t[STEP[p.label]] != null) p = Object.assign({}, p, { value: t[STEP[p.label]] });
+      if (comp === "SearchSelect" && t.town !== D.town) p = Object.assign({}, p, { value: t.town });
+      if (comp === "TextField" && p.label === "Flight number" && t.flight !== D.flight) p = Object.assign({}, p, { value: t.flight });
+      if (comp === "DateField" && t.date !== D.date && day(t.date)) p = Object.assign({}, p, { value: t.date, hint: day(t.date) });
+    }
     if (screen === "Vehicles" && comp === "VehicleChoice") {
       var inGroup = (p.options || []).some(function (o) { return o.value === store.vehicle; });
       var first = (p.options || []).filter(function (o) { return o.value === store.vehicle && !o.unavailable; })[0];
@@ -3004,7 +3020,10 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
       [function (l, el) { return el.classList.contains("ge-acct"); }, function (l, el) { openAccount(el); }],
       ["Sign in", function () { go("SignIn"); }],
       [/^Book a trip$|^Book again$|^Make another booking$/, "Main"],
-      ["Back to my trips", "Trips"], ["My trips", "Trips"]
+      ["Back to my trips", "Trips"], ["My trips", "Trips"],
+      [function (l, el) { return el.closest(".ge-btabs") && l === "Book"; }, "Main"],
+      [function (l, el) { return el.closest(".ge-btabs") && l === "Help"; }, T(WA)],
+      [function (l, el) { return el.closest(".ge-btabs") && l === "Profile"; }, "Profile"]
     ].concat(PUBLIC_NAV),
     owner: [
       ["Overview", "PartnerOverview"], ["Trips", "PartnerTrips"], ["Vehicles", "PartnerVehicles"], ["Payments", "PartnerPayments"], ["Profile", "PartnerProfile"],
@@ -3481,7 +3500,7 @@ function(a,b,c){if(!Vd(b))throw Error(m(200));return Wd(null,a,b,!1,c)};Q.unmoun
     }, [r]);
     function closeWelcome() { setWelcome(false); F.set({ welcomed: true }); }
     return h(React.Fragment, null,
-      h("div", { className: "demo-view" + (prev.current !== r.name ? " is-enter" : ""), key: location.hash || "home" }, h(Screen, { name: r.name, props: r.props })),
+      h("div", { className: "demo-view" + (prev.current !== r.name ? " is-enter" : ""), key: r.name + "?" + JSON.stringify(r.props) }, h(Screen, { name: r.name, props: r.props })),
       h("button", { type: "button", className: "demo-ui demo-tab", onClick: function () { setPanel(!panel); }, "aria-expanded": panel ? "true" : "false" }, "Demo"),
       panel ? h("div", { className: "demo-ui demo-panel-layer", onClick: function (e) { if (e.target === e.currentTarget) setPanel(false); } },
         h(Panel, { route: r, onClose: function () { setPanel(false); }, onWelcome: function () { setPanel(false); setWelcome(true); } })) : null,
